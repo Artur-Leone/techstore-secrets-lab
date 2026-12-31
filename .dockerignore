@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+config/credentials.json
+secrets/
+node_modules/
+logs/
+backups/
+dist/
+*.log

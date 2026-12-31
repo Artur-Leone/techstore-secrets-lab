@@ -1,362 +1,86 @@
-# TechStore Secrets Lab
+# TechStore Secrets Lab — revisão DevSecOps
 
-Laboratório prático de **Gerenciamento de Segredos em DevOps**.
+**Autor:** Artur Leone Rocha Marques de Melo
 
-Este projeto simula uma aplicação simplificada da TechStore, contendo uma API, configurações de banco de dados, rotina de backup e ambiente Docker.
+Laboratório educacional de gerenciamento de segredos, baseado no [repositório original](https://github.com/MatheusDarlyson/techstore-secrets-lab) (commit `8192ae3`). A versão corrigida mantém a API Express, o módulo de configuração de banco, a simulação de backup e o Docker Compose. As credenciais são fictícias e devem ser geradas localmente; não use credenciais de produção.
 
-O projeto foi desenvolvido propositalmente com diferentes problemas relacionados ao gerenciamento de informações sensíveis.
+## Problemas encontrados, correções e justificativas
 
----
+| Nº | Problema | Correção | Justificativa |
+|---|---|---|---|
+| 1 | .env versionado: .env | Remover .env do índice com git rm; distribuir somente .env.example sem valores sensíveis, e gerar credenciais exclusivas com npm run setup. | A configuração local fica fora do controle de versão; a rotação é independente do código. |
+| 2 | Arquivo .gitignore incompleto: .gitignore | Adicionar regras para .env*, credentials.json, secrets, backups e logs; permitir apenas .env.example. | Evita inclusões acidentais. Não remove arquivos já rastreados nem substitui revisão de commits. |
+| 3 | Credenciais em JSON: config/credentials.json | Excluir o JSON do Git e centralizar as configurações em variáveis de ambiente. | Separa código e segredos e reduz cópias desnecessárias. |
+| 4 | Segredos fixos no código: src/config.js | Ler variáveis do ambiente e validar valores obrigatórios, sem fallbacks sensíveis. | Permite provisionar valores por ambiente, alterar credenciais sem mudar código e falhar com segurança. |
+| 5 | Conexão com usuário root: src/database.js | Usar DB_USER, rejeitar root e techstore_root; no Compose criar uma conta de aplicação restrita ao banco techstore. | Aplica menor privilégio no escopo do laboratório. Em produção, restringir também os privilégios SQL às operações necessárias. |
+| 6 | Vazamento potencial em logs: scripts/backup.js | Usar BACKUP_API_KEY separada; validar presença e registrar somente status da simulação, sem imprimir o valor. | Reduz a exposição em logs e permite rotacionar a credencial de backup separadamente. |
+| 7 | Exposição de detalhes no health check: src/app.js | Retornar apenas status do processo HTTP. | Princípio de minimização da informação, sem confundir liveness com conectividade real do MySQL. |
+| 8 | Exposição no config-check: src/app.js | Validar configuração na inicialização e retornar somente um status genérico, sem campos de banco ou segredos. | Mantém o endpoint para o laboratório sem expor valores ou estado de chaves específicas. |
+| 9 | Credenciais no Compose: docker-compose.yml | Usar interpolação de variáveis obrigatórias, gerar senha administrativa separada, e injetá-la apenas no serviço MySQL. | Separa infraestrutura de credenciais. Variáveis de ambiente ainda são legíveis por administradores do Docker; em produção usar secrets montados ou um cofre. |
+| 10 | Banco exposto no host: docker-compose.yml | Remover ports do MySQL, usar rede interna backend, publicar a API somente em 127.0.0.1. | A comunicação entre serviços ocorre na rede privada e a exposição externa fica limitada. |
 
-## 🎯 Objetivo
+Detalhamento dos riscos e evidências: [SECURITY.md](SECURITY.md).
 
-O objetivo desta atividade é analisar um projeto existente, identificar problemas relacionados ao gerenciamento de segredos e aplicar correções utilizando boas práticas de segurança.
+## Execução local
 
-Durante a atividade, você deverá analisar o código-fonte, arquivos de configuração e arquivos relacionados à infraestrutura.
+Pré-requisitos: Node.js 22 ou superior e npm. No clone do fork, após remover os arquivos sensíveis rastreados, execute:
 
-A proposta não é apenas encontrar problemas, mas compreender:
+```sh
+npm ci
+npm run setup
+npm start
+```
 
-- onde um segredo pode ser exposto;
-- como ele pode ser armazenado de forma inadequada;
-- como pode ser acessado indevidamente;
-- como pode ser exposto durante a execução;
-- como evitar que informações sensíveis sejam versionadas;
-- como aplicar o princípio do menor privilégio;
-- como separar configuração de código;
-- como reduzir a superfície de exposição de credenciais.
+O setup gera um arquivo .env exclusivo com valores aleatórios de laboratório e se recusa a sobrescrever um existente. O arquivo .env.example contém apenas nomes e configurações não sensíveis. O Node.js usa seu carregador nativo de variáveis; não é mais necessário dotenv. O arquivo local fica fora do Git e do contexto de build. Em sistemas Unix, sua criação usa permissão 0600; no Windows, proteger também pelas permissões do diretório.
 
----
+| Endpoint | Resposta esperada |
+|---|---|
+| GET / | 200: mensagem da API |
+| GET /health | 200: status healthy (processo HTTP, não uma consulta ao banco) |
+| GET /config-check | 200: status configured (sem detalhes de credenciais) |
 
-## 🧩 Contexto
+A API roda em http://localhost:3000. Em outro terminal, execute `npm run backup` e `npm test`. O procedimento de backup é uma simulação, não realiza transferência nem cópia real.
 
-A **TechStore** é uma aplicação fictícia de comércio eletrônico.
+## Docker Compose
 
-O projeto possui componentes que representam situações comuns encontradas em aplicações modernas:
+Pare a API local antes de iniciar os containers para evitar conflito na porta 3000. Com o .env gerado e Docker Compose instalado:
 
-- aplicação Node.js;
-- configurações de banco de dados;
-- credenciais de serviços externos;
-- tokens de comunicação interna;
-- arquivos de configuração;
-- variáveis de ambiente;
-- rotina de backup;
-- ambiente Docker Compose.
+```sh
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs
+docker compose exec database mysql -u techstore_app -p techstore
+docker compose down
+```
 
-A aplicação é propositalmente simples para que o foco da atividade esteja na **análise de segurança e no gerenciamento de segredos**.
+No comando MySQL, informe a senha DB_PASSWORD local apenas no prompt; execute `SELECT CURRENT_USER(), DATABASE();` e `exit` para verificar a conta e o banco. Não copie a senha para o terminal ou para a documentação.
 
----
+O MySQL não publica a porta 3306 no host e usa a rede interna backend. O usuário da aplicação é limitado ao banco designado; o root é reservado para administração. O container Node utiliza o usuário não root da imagem.
 
-## 🛠️ Tecnologias utilizadas
+Senhas são injetadas na inicialização, sem valores literais no YAML. O Compose não altera automaticamente senhas de um volume MySQL já inicializado; em ambientes existentes, rotacione as contas no banco pelo procedimento administrativo adequado. Não apague volumes que contenham dados necessários.
 
-- Node.js
-- Express
-- npm
-- dotenv
-- Docker
-- Docker Compose
-- MySQL
+## Segurança e decisões técnicas
 
----
+- Falha imediata quando variáveis essenciais estão ausentes ou o usuário de banco é administrativo.
+- Segredos distintos para pagamento, API interna, banco, root e backup.
+- Endpoints e logs não retornam valores sensíveis. O backup permanece executável localmente.
+- .gitignore e .dockerignore reduzem o risco de versionamento e inclusão de segredos no build.
+- A aplicação original não implementava uma conexão real com o MySQL. A versão corrigida preserva esse caráter educacional; o Compose prepara o banco para testes manuais.
+- A substituição de arquivos não apaga segredos de commits anteriores. Se forem reais, revogue e rotacione imediatamente, e coordene a limpeza do histórico quando necessária.
+- Variáveis de ambiente são adequadas ao laboratório, mas podem ser inspecionadas por administradores do Docker. Para produção, preferir cofre de segredos, Docker secrets/Kubernetes Secrets com proteção adequada, identidade de serviço, permissões restritas e secret scanning no CI.
 
-## 📁 Estrutura do projeto
+## Validação
 
-    techstore-secrets-lab/
-    │
-    ├── src/
-    │   ├── app.js
-    │   ├── config.js
-    │   └── database.js
-    │
-    ├── config/
-    │   └── credentials.json
-    │
-    ├── scripts/
-    │   └── backup.js
-    │
-    ├── .env
-    ├── .gitignore
-    ├── docker-compose.yml
-    ├── package.json
-    └── README.md
+| Teste | Resultado nesta revisão |
+|---|---|
+| Instalação npm e execução dos testes | 4 testes passaram |
+| Rotas /, /health e /config-check | HTTP 200, conteúdo esperado sem segredos |
+| Configuração com root ou sem senha | Rejeitada |
+| Backup com credencial de teste | Sem exposição no stdout/stderr |
+| Docker Compose e MySQL | Pendente de execução em ambiente com Docker |
+| Revisão final dos arquivos no fork | Pendente no clone do aluno |
 
-Analise todos os arquivos do projeto.
+Antes de entregar, verifique `git status`, `git diff --cached --stat` e confirme que `git ls-files .env config/credentials.json` não retorna arquivos. Nunca publique um diff contendo valores sensíveis; revise-o localmente.
 
-Nem todos os problemas estão necessariamente no código principal da aplicação.
-
----
-
-# 🚀 Execução do projeto
-
-## 1. Pré-requisitos
-
-Antes de iniciar, certifique-se de possuir:
-
-- Node.js instalado;
-- npm instalado;
-- Docker instalado;
-- Docker Compose disponível.
-
-Verifique:
-
-    node --version
-    npm --version
-    docker --version
-    docker compose version
-
----
-
-## 2. Instalar as dependências
-
-Na raiz do projeto:
-
-    npm install
-
----
-
-## 3. Executar a aplicação
-
-Execute:
-
-    npm start
-
-A aplicação deverá iniciar na porta:
-
-    3000
-
-Acesse:
-
-    http://localhost:3000
-
----
-
-## 4. Testar a aplicação
-
-### Página principal
-
-    http://localhost:3000/
-
-### Health Check
-
-    http://localhost:3000/health
-
-### Configuração
-
-    http://localhost:3000/config-check
-
-Observe cuidadosamente as respostas apresentadas pela aplicação.
-
----
-
-# 🐳 Execução com Docker Compose
-
-O projeto também possui uma configuração para execução utilizando Docker Compose.
-
-Execute:
-
-    docker compose up -d
-
-Verifique os serviços:
-
-    docker compose ps
-
-Para visualizar os logs:
-
-    docker compose logs
-
-Para interromper os serviços:
-
-    docker compose down
-
----
-
-# 🔎 Desafio
-
-Você recebeu este projeto como parte de uma revisão de segurança.
-
-A aplicação funciona, porém existem **problemas propositalmente inseridos relacionados ao gerenciamento de segredos**.
-
-Sua missão é realizar uma análise do projeto e identificar esses problemas.
-
-### Você deverá:
-
-1. analisar todos os arquivos;
-2. identificar informações sensíveis;
-3. identificar formas inadequadas de armazenamento;
-4. identificar possíveis exposições;
-5. verificar configurações de acesso;
-6. corrigir os problemas encontrados;
-7. aplicar boas práticas de gerenciamento de segredos;
-8. documentar as alterações realizadas.
-
----
-
-# 📋 Entregáveis
-
-Ao finalizar a atividade, seu repositório deverá conter:
-
-## 1. Projeto corrigido
-
-O código deverá estar funcionando após as alterações.
-
----
-
-## 2. README atualizado
-
-Além deste README, documente:
-
-- problemas encontrados;
-- correções realizadas;
-- boas práticas utilizadas;
-- decisões técnicas;
-- estratégia utilizada para gerenciamento das informações sensíveis.
-
----
-
-## 3. Relatório de análise
-
-Crie um arquivo:
-
-    SECURITY.md
-
-Nele, registre cada problema identificado.
-
-Utilize o seguinte modelo:
-
-    ## Problema 1
-
-    ### Local
-
-    Arquivo ou componente onde o problema foi encontrado.
-
-    ### Problema identificado
-
-    Descrição do problema.
-
-    ### Risco
-
-    Explique qual poderia ser o impacto de segurança.
-
-    ### Correção aplicada
-
-    Explique como o problema foi corrigido.
-
-    ### Justificativa
-
-    Explique por que a solução adotada é mais segura.
-
-Repita o modelo para todos os problemas encontrados.
-
----
-
-# 🧪 Validação
-
-Depois das correções:
-
-1. instale novamente as dependências;
-2. execute a aplicação;
-3. execute os endpoints disponíveis;
-4. execute o Docker Compose;
-5. verifique os logs;
-6. confirme que a aplicação continua funcionando;
-7. verifique se informações sensíveis não estão mais sendo expostas.
-
-Uma correção de segurança não deve simplesmente fazer a aplicação parar de funcionar.
-
----
-
-# 📌 Git
-
-Antes de finalizar, verifique o histórico e os arquivos que serão enviados para o repositório.
-
-Execute:
-
-    git status
-
-Depois:
-
-    git diff
-
-Verifique cuidadosamente se nenhuma informação sensível está sendo preparada para commit.
-
----
-
-# 📝 Checklist final
-
-Antes de entregar, confirme:
-
-- [ ] Analisei todos os arquivos do projeto.
-- [ ] Identifiquei os problemas de segurança.
-- [ ] Corrigi os problemas encontrados.
-- [ ] A aplicação continua funcionando.
-- [ ] Testei os endpoints.
-- [ ] Testei o Docker Compose.
-- [ ] Revisei os logs.
-- [ ] Revisei o `git status`.
-- [ ] Revisei o `git diff`.
-- [ ] Não estou versionando informações sensíveis.
-- [ ] Criei o `SECURITY.md`.
-- [ ] Documentei as decisões tomadas.
-- [ ] Expliquei como as credenciais devem ser gerenciadas.
-- [ ] Considerei rotação e revogação de credenciais.
-
----
-
-# 🎓 Critério principal da atividade
-
-A atividade não será avaliada apenas pela remoção de informações sensíveis.
-
-Você deverá demonstrar que compreendeu:
-
-> **Onde um segredo pode aparecer, por que isso representa um risco e como gerenciá-lo de forma segura durante seu ciclo de vida.**
-
-Uma solução será considerada adequada quando, além de corrigir o problema, apresentar uma justificativa técnica coerente.
-
----
-
-# ⚠️ Importante
-
-Este projeto é **exclusivamente educacional**.
-
-Todas as credenciais, tokens, chaves e informações sensíveis presentes no projeto são fictícias e não devem ser utilizadas em ambientes reais.
-
-Nunca utilize credenciais reais durante a realização desta atividade.
-
----
-
-# 👨‍🏫 Orientação da atividade
-
-O repositório foi preparado propositalmente com problemas de segurança para que a análise seja realizada pelos alunos.
-
-O README orienta a investigação **sem revelar previamente quais são os problemas existentes**.
-
-A avaliação será baseada na capacidade de:
-
-- identificar os problemas;
-- compreender os riscos;
-- aplicar as correções;
-- validar o funcionamento da aplicação;
-- justificar tecnicamente as decisões tomadas;
-- documentar as alterações realizadas.
-
-A atividade possui **10 problemas principais**, permitindo uma avaliação objetiva de:
-
-**10 problemas identificados e corrigidos = 10 pontos.**
-
-O arquivo `SECURITY.md` deverá ser utilizado para verificar não apenas se o aluno encontrou os problemas, mas também se compreendeu **por que cada correção foi necessária e qual risco estava sendo tratado**.
-
----
-
-# 📚 Resultado esperado
-
-Ao final da atividade, o repositório deverá representar uma versão mais segura da aplicação, com:
-
-- menor exposição de credenciais;
-- melhor separação entre código e configuração;
-- aplicação do princípio do menor privilégio;
-- proteção adequada de arquivos sensíveis;
-- redução de informações confidenciais em logs;
-- melhores práticas para utilização de Docker e Docker Compose;
-- documentação das decisões de segurança;
-- consideração sobre rotação e revogação de credenciais.
-
-O objetivo final é compreender que **gerenciar segredos não significa apenas esconder uma senha**, mas controlar todo o ciclo de vida das informações sensíveis dentro do ambiente DevOps.
+**Parecer:** aprovação de deploy condicionada aos testes do Compose, à revisão final do fork e à gestão das credenciais no ambiente de destino.

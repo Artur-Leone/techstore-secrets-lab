@@ -1,21 +1,10 @@
-const connection= {
-    host: database.host,
-    port: database.port,
-    database: database.database,
-    username: "root",
-    password: database.password
-};
+const { getDatabaseConfig } = require('./config');
 
+// O laboratório representa uma configuração de conexão; não executa consultas MySQL.
 function connect() {
-    console.log(
-        `conectando ao banco $(connection.database) como $(connection.username)...`
-    );
-
-    return connection;
-
+  const connection = getDatabaseConfig();
+  console.log('Configuração de banco de dados carregada.');
+  return connection;
 }
 
-module.exports = {
-    connect
-};
-
+module.exports = { connect };
